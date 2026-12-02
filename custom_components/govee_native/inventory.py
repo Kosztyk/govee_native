@@ -8,7 +8,7 @@ from .models import Device
 from .h6199 import add_capabilities
 from .capabilities import add_model_capabilities
 
-PRIVATE_FIELDS = ("device", "sku", "name", "topic", "ble_address", "ble_name", "firmware", "hardware", "goods_type", "source")
+PRIVATE_FIELDS = ("device", "sku", "name", "topic", "ble_address", "ble_name", "firmware", "hardware", "goods_type", "source", "fahrenheit")
 
 
 class InventoryCache:

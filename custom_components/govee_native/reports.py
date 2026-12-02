@@ -10,7 +10,8 @@ import binascii
 import math
 
 from .capabilities import PROBE_MODELS, THERMOMETER_MODELS, apply_outlet_report
-from .const import PROPERTY, TOGGLE
+from .const import PROPERTY, SEGMENT, TOGGLE
+from .temperature import is_temperature, normalize, resolve_unit, explicit_unit
 
 
 def state_envelope(packet):
@@ -48,11 +49,19 @@ def extra_report(device, packet):
     state = packet.get("state", {})
     if isinstance(state, dict):
         result.update(apply_outlet_report(device, state.get("onOff")))
-        # Common read-only values are accepted only when the device advertises
-        # the corresponding property. No temperature unit is guessed here.
-        for name in ("sensorTemperature", "sensorHumidity", "battery", "airQuality", "pm25", "filterLifeTime"):
+        if sku == "H60A1":
+            for name in ("segmentedColorRgb", "segmentedBrightness"):
+                if isinstance(state.get(name), dict):
+                    result[(SEGMENT, name)] = state[name]
+        # Structured MQTT temperatures are not the same as binary frames.
+        for name in ("sensorTemperature", "sensorTemperature2", "sensorHumidity", "battery", "airQuality", "pm25", "filterLifeTime"):
             value = state.get(name)
-            if type(value) in (int, float) and math.isfinite(value) and device.has(PROPERTY, name):
+            if not device.has(PROPERTY, name):
+                continue
+            if is_temperature(PROPERTY, name):
+                unit, _ = resolve_unit(device, name, value, state, source="mqtt_json")
+                value = normalize(value, unit, instance=name)
+            if type(value) in (int, float) and math.isfinite(value):
                 result[(PROPERTY, name)] = value
     frames = frames_from(packet)
     if sku in PROBE_MODELS:
@@ -137,9 +146,24 @@ def app_thermometer_report(device):
               ("hum", "humidity", "sensorHumidity", (0, 100)),
               ("tem2", "temperature2", "sensorTemperature2", (-150, 300)))
     for key, plain, name, bounds in fields:
-        raw = last.get(key, last.get(plain))
-        if type(raw) in (int, float) and math.isfinite(raw) and raw not in (65535, 32767, -32768, -1):
-            value = raw / 100 if key in last and type(raw) is int else raw
-            if bounds[0] <= value <= bounds[1] and device.has(PROPERTY, name):
+        if not device.has(PROPERTY, name):
+            continue
+        for field in (key, plain):
+            value = last.get(field)
+            if type(value) not in (int, float):
+                continue
+            if field == key:
+                # Only the compact field uses an encoded no-reading marker.
+                if value in (65535, 32767, -32768, -1):
+                    continue
+                if type(value) is int:
+                    if not bounds[0] * 100 <= value <= bounds[1] * 100:
+                        continue
+                    value /= 100
+            if is_temperature(PROPERTY, name):
+                unit = (explicit_unit(last) or "celsius") if field == plain else "celsius"
+                value = normalize(value, unit)
+            if value is not None and bounds[0] <= value <= bounds[1]:
                 result[(PROPERTY, name)] = round(value, 2)
+                break
     return result

@@ -34,6 +34,8 @@ class Pending:
     event: asyncio.Event = field(default_factory=asyncio.Event)
     reported: Any = None
     has_report: bool = False
+    sent_via_openapi: bool = False
+    color_contact: bool = False
 
 
 class CommandConfirmation:
@@ -66,7 +68,8 @@ class CommandConfirmation:
             (ON_OFF, "powerSwitch"), (RANGE, "brightness"),
             (COLOR, "colorRgb"), (COLOR, "colorTemperatureK")}):
             return None
-        if matches(kind, instance, device.state(kind, instance), value):
+        assumed_color = device.ceiling_color and kind == COLOR and (kind, instance) in device.assumed_keys
+        if not assumed_color and matches(kind, instance, device.state(kind, instance), value):
             return None
         pending = Pending(device, kind, instance, value, device.state(kind, instance), generation)
         self.pending[self.key(device, kind, instance)] = pending
@@ -90,9 +93,19 @@ class CommandConfirmation:
         if pending.task and pending.task is not asyncio.current_task():
             pending.task.cancel()
 
-    def on_report(self, device, states):
+    def on_report(self, device, states, *, color_contact=False):
         for key, pending in list(self.pending.items()):
-            if key[0] != device.device_id or (pending.kind, pending.instance) not in states:
+            if key[0] != device.device_id:
+                continue
+            field = (pending.kind, pending.instance)
+            if color_contact and pending.kind == COLOR and (
+                    field not in states or (pending.instance == "colorTemperatureK" and states[field] == 0)):
+                # The lamp is reachable. Keep waiting for a usable color.
+                pending.color_contact = True
+                pending.has_report = False
+                pending.reported = None
+                continue
+            if field not in states:
                 continue
             pending.reported = states[(pending.kind, pending.instance)]
             pending.has_report = True
@@ -123,9 +136,9 @@ class CommandConfirmation:
                 return
             self.coordinator.unconfirmed_commands += 1
             pending.device.last_command_result = "unconfirmed"
-            if not pending.has_report:
+            if not pending.has_report and not pending.color_contact:
                 self.coordinator.mark_mqtt_unresponsive(pending.device)
-            elif (pending.previous is not None
+            elif (not pending.sent_via_openapi and pending.previous is not None
                   and matches(pending.kind, pending.instance, pending.reported, pending.previous)
                   and not (pending.kind == ON_OFF and pending.value == 1)):
                 # A contradictory report is evidence to retry once. Silence is

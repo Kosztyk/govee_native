@@ -62,6 +62,7 @@ async def async_get_config_entry_diagnostics(hass:HomeAssistant,entry:ConfigEntr
                     "source_openapi":d.cloud_source,
                     "last_command_transport":d.last_command_transport,
                     "last_command_result":d.last_command_result,
+                    **({"whole_light_color": d.ceiling_color.diagnostics()} if d.ceiling_color else {}),
                     "state_assumed":bool(d.assumed_keys),
                     "mqtt_responsive": coordinator.mqtt_healthy(d),
                     "last_report_age":round(monotonic()-d.last_report_at,1) if d.last_report_at else None,
@@ -70,6 +71,9 @@ async def async_get_config_entry_diagnostics(hass:HomeAssistant,entry:ConfigEntr
                     "bluetooth_error":coordinator.ble.failures.get(d.device_id) if coordinator.ble else None,
                     "lan_route_available":bool(coordinator.lan and coordinator.lan.available(d)),
                     "capabilities":[{"type":kind,"instance":instance} for kind,instance in d.capabilities],
+                     "temperature_unit_override":d.temperature_unit_override,
+                     "temperature_app_fahrenheit":d.app_data.get("fahrenheit"),
+                     "temperature_sources":dict(d.temperature_sources),
                     "app_reading_keys":sorted(d.app_data.get("last",{}).keys()) if isinstance(d.app_data.get("last"),dict) else []}
                    for d in coordinator.devices.values()],
         "catalog_shapes":{("scenes_"+_hash_id(k[7:]) if k.startswith("scenes_") else k):_shape(v)

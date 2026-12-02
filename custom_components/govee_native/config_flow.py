@@ -9,6 +9,8 @@ from homeassistant.helpers import selector
 
 from .app_api import GoveeAppAPI, AppAuthenticationError, AppAPIError, AppVerificationRequired
 from .api import GoveeAPI, GoveeAuthError, GoveeError
+from .h60a1 import COLOR_KEYS, OPENAPI_COLOR_DEVICES
+from .temperature import OPTION_KEY, TEMPERATURE_MODES, is_temperature
 from .const import (
     CONF_API_KEY, CONF_EMAIL, CONF_PASSWORD, CONF_APP_TOKEN,
     CONF_APP_ACCOUNT_ID, CONF_APP_ACCOUNT_TOPIC, CONF_APP_MQTT,
@@ -149,15 +151,22 @@ class GoveeNativeOptionsFlow(config_entries.OptionsFlow):
     async def async_step_init(self, user_input=None):
         if user_input is not None:
             user_input = dict(user_input)
+            if OPENAPI_COLOR_DEVICES in user_input:
+                # Preserve preferences for lamps missing from this inventory.
+                shown = getattr(self, "_ceiling_ids", set())
+                previous = set(self.config_entry.options.get(OPENAPI_COLOR_DEVICES, ()))
+                selected = set(user_input[OPENAPI_COLOR_DEVICES])
+                user_input[OPENAPI_COLOR_DEVICES] = sorted((selected & shown) | (previous - shown))
             configure = user_input.pop("configure_bluetooth", False)
             self._configure_segments = user_input.pop("configure_segments", False)
+            self._configure_temperature = user_input.pop("configure_temperature", False)
             self._pending_options = {**self.config_entry.options, **user_input}
             self._pending_options.pop("use_legacy_api_key", None)
             if configure:
                 return await self.async_step_bluetooth()
             return await self._finish_options()
         opts=self.config_entry.options
-        return self.async_show_form(step_id="init",data_schema=vol.Schema({
+        schema = {
             vol.Required(CONF_POLL_SECONDS,default=opts.get(CONF_POLL_SECONDS,DEFAULT_POLL_SECONDS)):
                 vol.All(vol.Coerce(int),vol.Range(min=MIN_POLL_SECONDS,max=MAX_POLL_SECONDS)),
             vol.Required("daily_request_budget", default=opts.get("daily_request_budget", 9000)):
@@ -174,13 +183,64 @@ class GoveeNativeOptionsFlow(config_entries.OptionsFlow):
                                                        {"value":"updated","label":"Updated H6199 firmware"}])),
             vol.Optional("configure_bluetooth", default=False):bool,
             vol.Optional("configure_segments", default=False):bool,
-        }))
+        }
+        if self._temperature_devices():
+            schema[vol.Optional("configure_temperature", default=False)] = bool
+        coordinator = self.hass.data.get(DOMAIN, {}).get(self.config_entry.entry_id)
+        if coordinator and coordinator.api:
+            choices = [{"value": d.device_id, "label": d.name} for d in coordinator.devices.values()
+                       if d.ceiling_color and d.cloud_source and any(k in d.cloud_capabilities for k in COLOR_KEYS)]
+            self._ceiling_ids = {item["value"] for item in choices}
+            if choices:
+                selected = sorted(self._ceiling_ids.intersection(opts.get(OPENAPI_COLOR_DEVICES, ())))
+                schema[vol.Required(OPENAPI_COLOR_DEVICES, default=selected)] = selector.SelectSelector(
+                    selector.SelectSelectorConfig(options=choices, multiple=True))
+        return self.async_show_form(step_id="init", data_schema=vol.Schema(schema))
 
     async def _finish_options(self):
         if getattr(self, "_configure_segments", False):
             self._configure_segments = False
             return await self.async_step_segments()
+        if getattr(self, "_configure_temperature", False):
+            self._configure_temperature = False
+            return await self.async_step_temperature()
         return self.async_create_entry(title="", data=self._pending_options)
+
+    def _temperature_devices(self):
+        coordinator = self.hass.data.get(DOMAIN, {}).get(self.config_entry.entry_id)
+        if coordinator is None:
+            return []
+        return [
+            device for device in coordinator.devices.values()
+            if device.cloud_source and any(is_temperature(*key) for key in device.capabilities)
+        ]
+
+    async def async_step_temperature(self, user_input=None):
+        devices = self._temperature_devices()
+        if not devices:
+            return await self._finish_options()
+        errors = {}
+        if user_input is not None:
+            selected = user_input.get("device_ids", [])
+            mode = user_input.get("unit")
+            if not selected or set(selected) - {d.device_id for d in devices} or mode not in TEMPERATURE_MODES:
+                errors["base"] = "invalid_temperature_selection"
+            else:
+                overrides = dict(self._pending_options.get(OPTION_KEY, {}))
+                for device_id in selected:
+                    if mode == "auto":
+                        overrides.pop(device_id, None)
+                    else:
+                        overrides[device_id] = mode
+                self._pending_options[OPTION_KEY] = overrides
+                return await self._finish_options()
+        return self.async_show_form(step_id="temperature", errors=errors, data_schema=vol.Schema({
+            vol.Required("device_ids"): selector.SelectSelector(selector.SelectSelectorConfig(multiple=True,
+                options=[{"value":d.device_id,"label":f"{d.name} ({d.sku})"} for d in devices])),
+            vol.Required("unit", default="auto"): selector.SelectSelector(selector.SelectSelectorConfig(options=[
+                {"value":"auto","label":"Automatic"}, {"value":"celsius","label":"Celsius (°C)"},
+                {"value":"fahrenheit","label":"Fahrenheit (°F)"}])),
+        }))
 
     async def async_step_segments(self, user_input=None):
         from .capabilities import segment_indices, SEGMENT_MODES

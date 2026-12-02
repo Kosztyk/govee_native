@@ -7,7 +7,7 @@
 Control Govee devices from Home Assistant using a Govee Home account, the
 Developer API, and supported local connections.
 
-**Version:** [0.5.3](https://github.com/Kosztyk/govee_native/releases/tag/v0.5.3) · **Home Assistant:** 2026.11.0 or newer ·
+**Version:** [0.5.4](https://github.com/Kosztyk/govee_native/releases/tag/v0.5.4) · **Home Assistant:** 2026.11.0 or newer ·
 **Integration domain:** `govee_native`
 
 This is a community custom integration. It discovers the capabilities available
@@ -125,14 +125,11 @@ All options, firmware profiles and connection priorities are explained in
 
 ## How it was tested
 
-Version 0.5.3 passed **189 tests** against Home Assistant **2026.11.0** on Python
-**3.14.10**. Five new cases cover DIY activation after rediscovery, stale or
-missing discovery entries, and catalog refreshes. Runtime lint and Python
-compilation also passed.
-
-HTTP, MQTT and Bluetooth device boundaries are simulated in these tests. They
-do not establish physical compatibility for every device or firmware. The
-[testing guide](docs/TESTING.md) explains the checks and a practical device test.
+Version 0.5.4 passed **300 tests** on Home Assistant **2026.11.0** and Python
+**3.14.10**. The tests cover H60A1 color feedback and segment dimming, H5106
+temperature display, scene rediscovery, device settings and transport handling.
+The H60A1 tests simulate the device connections. Owners can compare MQTT and
+Developer API color commands on the same lamp. [H60A1 comparison instructions](docs/TROUBLESHOOTING.md#h60a1-ceiling-light-colors)
 
 ## Get help
 
@@ -140,3 +137,9 @@ Open an [issue](https://github.com/Kosztyk/govee_native/issues) with your Home
 Assistant version, integration version, device model, connection type and the
 exact error. Include diagnostics and relevant logs after reviewing them for
 personal information.
+
+## H5106 temperature readings
+
+Govee Native converts the H5106’s cloud and MQTT readings to Celsius as they arrive. Home Assistant then displays the temperature in the entity’s selected unit. The reporter verified that v0.5.4b1 matched the Govee app. [Issue #3](https://github.com/Kosztyk/govee_native/issues/3#issuecomment-7306646218)
+
+For other thermometers, an automatic model fallback applies when Govee omits the unit. You can also choose the OpenAPI input unit per device. [Configuration](docs/CONFIGURATION.md#openapi-temperature-units)

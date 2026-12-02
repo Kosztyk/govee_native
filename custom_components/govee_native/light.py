@@ -14,7 +14,7 @@ from homeassistant.core import HomeAssistant
 from .api import GoveeError
 from .const import COLOR, ON_OFF, RANGE, SEGMENT
 from .entity import GoveeToggleEntity
-from .models import Device
+from .models import Device, valid_value
 from .capabilities import segment_indices, segment_mode, MASKED_RING_MODELS, MAIN_PANEL_MODELS
 
 
@@ -60,6 +60,8 @@ class GoveeLight(GoveeToggleEntity, LightEntity):
     @property
     def color_mode(self):
         # Confirmed status takes precedence over HA's last command.
+        if self.device.ceiling_color and len(self.supported_color_modes) > 1:
+            return ColorMode(self.device.ceiling_color.mode)
         kelvin = self.device.state(COLOR, "colorTemperatureK")
         if isinstance(kelvin, int) and kelvin > 0 and ColorMode.COLOR_TEMP in self.supported_color_modes:
             return ColorMode.COLOR_TEMP
@@ -82,6 +84,15 @@ class GoveeLight(GoveeToggleEntity, LightEntity):
             return None
         upper = self.device.range(RANGE, "brightness").get("max", 100)
         return round(value / upper * 255) if upper else None
+
+    @property
+    def state_attributes(self):
+        attributes = super().state_attributes
+        if self.device.ceiling_color and self.is_on and self.color_mode == ColorMode.UNKNOWN:
+            # HA normally suppresses brightness with UNKNOWN. The H60A1
+            # reports brightness independently of its ambiguous color presets.
+            attributes[ATTR_BRIGHTNESS] = self.brightness
+        return attributes
 
     @property
     def rgb_color(self):
@@ -203,9 +214,27 @@ class GoveeSegmentLight(GoveeToggleEntity, LightEntity):
         return self.device.has(SEGMENT, "segmentedBrightness") or self.device.sku.upper() in MASKED_RING_MODELS
 
     @property
+    def _ceiling_segment_dimmer(self):
+        if not self.device.ceiling_color or not self.indices:
+            return False
+        cap = self.device.capability(SEGMENT, "segmentedBrightness") or {}
+        return valid_value(cap.get("parameters", {}), {"segment": [self.indices[0]], "brightness": 0})
+
+    @property
     def is_on(self):
         if self.device.state(ON_OFF, "powerSwitch") == 0:
             return False
+        if self.device.ceiling_color:
+            brightness = self.device.local_settings.get("segment_brightness", {})
+            unknown = False
+            for index in self.indices:
+                level, color = brightness.get(str(index)), self.device.segment_colors.get(index)
+                if level == 0 or color == 0:
+                    continue
+                if level or color:
+                    return True
+                unknown = True
+            return None if unknown else False
         return any(self.device.segment_colors.get(i, 0) for i in self.indices)
 
     @property
@@ -227,6 +256,13 @@ class GoveeSegmentLight(GoveeToggleEntity, LightEntity):
         attributes = super().extra_state_attributes
         attributes.update(state_assumed=True, segments=list(self.indices),
                           independent_brightness=self.independent_brightness)
+        if self.device.ceiling_color:
+            if all(i in self.device.ceiling_color.reported_segments for i in self.indices):
+                attributes["segment_color_source"] = "device_report"
+            elif any(i in self.device.segment_colors for i in self.indices):
+                attributes["segment_color_source"] = "last_known"
+            else:
+                attributes["segment_color_source"] = "unknown"
         return attributes
 
     async def async_turn_on(self, **kwargs):
@@ -237,25 +273,45 @@ class GoveeSegmentLight(GoveeToggleEntity, LightEntity):
             await self.async_turn_off()
             return
         rgb = kwargs.get(ATTR_RGB_COLOR)
+        level = kwargs.get(ATTR_BRIGHTNESS)
+        ceiling_dimmer = self._ceiling_segment_dimmer
         by_color = defaultdict(list)
         for index in self.indices:
+            # A bare turn-on can restore a black segment saved by older builds.
+            if ceiling_dimmer and rgb is None and (level is not None or self.device.segment_colors.get(index) != 0):
+                continue
             remembered = self.device.local_settings.get("segment_last_colors", {}).get(str(index), 0xFFFFFF)
             value = (rgb[0] << 16 | rgb[1] << 8 | rgb[2]) if rgb else remembered
             by_color[value].append(index)
         for value, indices in by_color.items():
             await self.async_write(SEGMENT, "segmentedColorRgb", {"segment": indices, "rgb": value})
-        if ATTR_BRIGHTNESS in kwargs:
-            brightness = max(1, min(100, round(kwargs[ATTR_BRIGHTNESS] * 100 / 255)))
+        if level is not None:
+            brightness = max(1, min(100, round(level * 100 / 255)))
             await self.async_write(SEGMENT, "segmentedBrightness", {"segment": list(self.indices), "brightness": brightness})
+        elif ceiling_dimmer:
+            current = self.device.local_settings.get("segment_brightness", {})
+            remembered = self.device.local_settings.get("segment_last_brightness", {})
+            by_level = defaultdict(list)
+            for index in self.indices:
+                key = str(index)
+                if rgb is None or current.get(key) == 0:
+                    by_level[current.get(key) or remembered.get(key, 100)].append(index)
+            for brightness, indices in by_level.items():
+                await self.async_write(SEGMENT, "segmentedBrightness", {"segment": indices, "brightness": brightness})
 
     async def async_turn_off(self, **kwargs):
         await asyncio.sleep(0)
         if self.device.state(ON_OFF, "powerSwitch") == 0 or self.device.local_settings.get("power_off_pending"):
+            if self._ceiling_segment_dimmer:
+                return
             self.device.segment_colors.update({i: 0 for i in self.indices})
             self.coordinator.save_runtime_later()
             self.coordinator.async_set_updated_data(dict(self.coordinator.devices))
             return
-        await self.async_write(SEGMENT, "segmentedColorRgb", {"segment": list(self.indices), "rgb": 0})
+        if self._ceiling_segment_dimmer:
+            await self.async_write(SEGMENT, "segmentedBrightness", {"segment": list(self.indices), "brightness": 0})
+        else:
+            await self.async_write(SEGMENT, "segmentedColorRgb", {"segment": list(self.indices), "rgb": 0})
 
 
 class GoveeSegmentGroup(GoveeSegmentLight):

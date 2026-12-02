@@ -1,5 +1,37 @@
 # Changelog
 
+## 0.5.4
+
+- Fix H60A1 whole-light color readback when the lamp switches from white to RGB. An ambiguous cloud snapshot preserves the most recent identifiable color. Add source and timestamp details to diagnostics. [Issue #2](https://github.com/Kosztyk/govee_native/issues/2)
+- Adjusting brightness on an H60A1 segment preserves the selected hue. On devices advertising zero segment brightness, switching a segment back on can restore its previous brightness.
+- Add an option for H60A1 owners to send whole-light cloud color commands through Govee's Developer API while continuing to receive MQTT state. [Configuration](docs/CONFIGURATION.md)
+- Fix temperature conversion on the H5106 and improve unit handling across cloud, MQTT and app readings. Keep separate channels on dual-sensor devices and support a per-device OpenAPI input unit. The H5106 reporter verified the temperature against Govee Home. [Reporter confirmation](https://github.com/Kosztyk/govee_native/issues/3#issuecomment-7306646218)
+- The 300 automated tests include the H60A1 color and segment cases. The reporter's physical H60A1 color comparison is tracked in [issue #2](https://github.com/Kosztyk/govee_native/issues/2).
+
+## 0.5.4b3 (local beta)
+
+- Use the H60A1's latest identifiable whole-light color. An RGB report can follow white mode without repeating the Kelvin field. A cloud snapshot containing both a saved RGB color and a positive white temperature leaves the active color alone. At startup, Home Assistant can show an unknown color with the reported brightness.
+- Dim H60A1 segments using the advertised segment brightness control. On firmware advertising zero brightness, switching a segment off and back on preserves its hue and remembers its previous brightness. A bare turn-on can restore a black segment saved by an earlier release.
+- Add a per-H60A1 option to use the Developer API for cloud RGB and white-temperature writes. Private MQTT continues to receive device reports. Diagnostics show the last requested color, the reported colors by source, and their times.
+- Include all H5106 changes from 0.5.4b2. All 300 tests passed on Home Assistant 2026.11.0 and Python 3.14.10. Physical color matching still needs the reporter's H60A1 comparison. [Issue #2](https://github.com/Kosztyk/govee_native/issues/2)
+
+## 0.5.4b2 (local beta)
+
+- Preserve the H5106 fix confirmed on the reporter's hardware in 0.5.4b1. Exercise the Home Assistant sensor in both Celsius and Fahrenheit across a cloud poll, a binary MQTT report and the next poll. [Issue #3](https://github.com/Kosztyk/govee_native/issues/3#issuecomment-7306646218)
+- Restore finite numeric OpenAPI text readings accepted in 0.5.3. Accept the older structured temperature fields and select the correct channel on dual-sensor devices. Ignore individual incomplete capabilities so valid sibling readings update.
+- Use a heater or kettle's current target unit for an unlabelled ambient reading before consulting cached discovery metadata. Add the H5074 Fahrenheit fallback for API-only setups. [H713B report](https://github.com/lasswellt/govee-homeassistant/issues/129) · [H5074 report](https://github.com/lasswellt/govee-homeassistant/issues/317)
+- Try the alternate app reading when the compact field is missing or invalid. A plain temperature of −1 is a valid measurement.
+- Show the temperature options step for discovered OpenAPI temperature devices. Save other pending changes when the last eligible device disappears during configuration.
+- All 273 tests passed on Home Assistant 2026.11.0 with Python 3.14.10, including playback of two published H5106 device reports.
+
+## 0.5.4b1 (local beta)
+
+- Normalize physical temperature readings to Celsius at the source boundary; fix H5106 issue #3 and avoid switching units across transports.
+- Resolve unitless OpenAPI readings from device preferences and known SKU fallbacks; support explicit metadata and per-device OpenAPI overrides.
+- Keep known binary MQTT and BFF hundredths in Celsius; preserve entity IDs and non-temperature properties.
+- Add safe temperature source diagnostics and regression tests.
+- Beta only: full HA suite and hardware validation required before release.
+
 ## 0.5.3
 
 - Keep loaded Developer API scene and DIY selections usable through the 15-minute device rediscovery. Keep their IDs, validation schema and control route together when inventory is stale or omits a catalog capability.

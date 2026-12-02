@@ -7,7 +7,9 @@ from typing import Any
 from time import monotonic
 import math
 
-from .const import DIY_COLOR, MODE, MUSIC, RANGE, SCENE, TOGGLE, WORK_MODE
+from .const import DIY_COLOR, MODE, MUSIC, RANGE, SCENE, SEGMENT, TOGGLE, WORK_MODE
+from .h60a1 import COLOR_KEYS, KELVIN, RGB, CeilingColor
+from .temperature import is_temperature, normalize, resolve_unit, related_cloud_unit
 
 SETTING_KINDS = frozenset((MODE, MUSIC, SCENE, DIY_COLOR, WORK_MODE, RANGE, TOGGLE))
 
@@ -86,6 +88,13 @@ class Device:
     state_times: dict[tuple[str, str], float] = field(default_factory=dict)
     local_settings: dict[str, Any] = field(default_factory=dict)
     segment_colors: dict[int, int] = field(default_factory=dict)
+    temperature_unit_override: str = 'auto'
+    temperature_sources: dict[str, dict[str, str]] = field(default_factory=dict)
+    ceiling_color: CeilingColor | None = field(init=False, default=None)
+
+    def __post_init__(self):
+        if self.sku.upper() == "H60A1":
+            self.ceiling_color = CeilingColor()
 
     @classmethod
     def from_payload(cls, data: dict) -> "Device":
@@ -148,38 +157,110 @@ class Device:
         if self.sku == "H6199" and kind in SETTING_KINDS:
             self.local_settings[instance] = value
 
+    def _read_ceiling_segments(self, instance, value, reported_at):
+        """Only explicit, addressable segment values can update the per-segment cache."""
+        from .capabilities import segment_indices
+        field_name = {"segmentedColorRgb": "rgb", "segmentedBrightness": "brightness"}.get(instance)
+        if not field_name or not isinstance(value, dict) or type(value.get(field_name)) is not int:
+            return False
+        spec = (self.capability(SEGMENT, instance) or {}).get("parameters", {})
+        indices = value.get("segment")
+        allowed = set(segment_indices(self))
+        if (not isinstance(indices, list) or not indices or not valid_value(spec, value)
+                or not all(type(i) is int and i in allowed for i in indices)):
+            return False
+        if field_name == "rgb":
+            self.segment_colors.update(dict.fromkeys(indices, value["rgb"]))
+            self.ceiling_color.reported_segments.update(indices)
+            if value["rgb"]:
+                self.local_settings.setdefault("segment_last_colors", {}).update(
+                    dict.fromkeys(map(str, indices), value["rgb"]))
+        else:
+            self.set_segment_brightness(indices, value["brightness"])
+        for index in indices:
+            self.ceiling_color.segment_reports_at[instance, index] = reported_at
+        return True
+
+    def set_segment_brightness(self, indices, level):
+        levels = self.local_settings.setdefault("segment_brightness", {})
+        for index in indices:
+            key = str(index)
+            if self.ceiling_color:
+                previous = level or levels.get(key)
+                if previous:
+                    self.local_settings.setdefault("segment_last_brightness", {})[key] = previous
+            levels[key] = level
+
     def update_state(self, payload: dict, *, requested_at: float = 0.0) -> None:
-        for item in payload.get("capabilities", []):
+        capabilities = payload.get("capabilities")
+        if not isinstance(capabilities, list):
+            return
+        related_unit = related_cloud_unit(capabilities)
+        color_fields = {}
+        segment_fields = {}
+        for item in capabilities:
+            if not isinstance(item, dict) or not isinstance(item.get("state"), dict):
+                continue
+            state = item["state"]
             key = (item.get("type"), item.get("instance"))
+            if not all(isinstance(part, str) and part for part in key):
+                continue
+            value = state.get("value")
+            if self.ceiling_color and key in COLOR_KEYS:
+                color_fields[key] = value
+                continue
             if key[0] == "devices.capabilities.online" and key[1] == "online":
-                value = item.get("state", {}).get("value")
                 if isinstance(value, bool) and self.last_report_at <= requested_at:
                     self.online = value
                 continue
             if self.state_times.get(key, 0) > requested_at:
                 continue
-            if "state" in item:
-                value = item["state"].get("value")
-                if (key in self.assumed_keys and monotonic() - self.state_times.get(key, 0) < 6
-                        and value != self.states.get(key)):
-                    # A cloud cache immediately after a write is often older
-                    # than the command. Real push reports bypass this grace.
+            temperature_info = None
+            if is_temperature(*key):
+                unit, reason = resolve_unit(
+                    self, key[1], value, state, item, related_unit=related_unit,
+                    capability=self.capabilities.get(key),
+                )
+                value = normalize(value, unit, instance=key[1], allow_numeric_text=True)
+                temperature_info = {"source": "openapi", "input_unit": unit, "resolution": reason}
+            if (key in self.assumed_keys and monotonic() - self.state_times.get(key, 0) < 6
+                    and value != self.states.get(key)):
+                # The cloud cache immediately after a write may predate the command.
+                continue
+            if self.accepts_report(*key, value):
+                if self.ceiling_color and key[0] == SEGMENT:
+                    segment_fields[key] = value
                     continue
-                # Govee uses '' for values that cannot be queried.
-                if self.accepts_report(*key, value):
+                self.states[key] = value
+                if temperature_info is not None:
+                    self.temperature_sources[key[1]] = temperature_info
+                self.assumed_keys.discard(key)
+                self._remember_native_setting(*key, value)
+        if self.ceiling_color:
+            self.states.update(self.ceiling_color.read(self, color_fields, "openapi", requested_at))
+            for key, value in segment_fields.items():
+                if requested_at >= self.ceiling_color.changed_at and self._read_ceiling_segments(key[1], value, requested_at):
                     self.states[key] = value
                     self.assumed_keys.discard(key)
-                    self._remember_native_setting(*key, value)
-                # An empty cloud readback means "not retrievable"; retain a
-                # valid MQTT/LAN/BLE value instead of changing it to unknown.
         self.last_error = None
 
     def report(self, states: dict, transport: str) -> dict:
         """Apply device feedback; a sent command must never call this method."""
+        # Report decoders provide canonical Celsius, not raw API units.
+        states = {key: normalize(value, "celsius", instance=key[1]) if is_temperature(*key) else value
+                  for key, value in states.items()}
         states = {key: value for key, value in states.items() if self.accepts_report(*key, value)}
-        if not states:
-            return {}
         now = monotonic()
+        color_contact = False
+        if self.ceiling_color:
+            previous = self.ceiling_color.last_color_contact
+            color = self.ceiling_color.read(self, states, transport)
+            color_contact = self.ceiling_color.last_color_contact != previous
+            states = {key: value for key, value in states.items() if key not in COLOR_KEYS
+                      and (key[0] != SEGMENT or self._read_ceiling_segments(key[1], value, now))}
+            states.update(color)
+        if not states and not color_contact:
+            return {}
         self.states.update(states)
         self.state_times.update({key: now for key in states})
         self.assumed_keys.difference_update(states)
@@ -188,11 +269,19 @@ class Device:
         self.online = True
         self.last_error = None
         for key, value in states.items():
+            if is_temperature(*key):
+                self.temperature_sources[key[1]] = {"source": transport, "input_unit": "normalized_celsius"}
             self._remember_native_setting(*key, value)
         return states
 
     def assume(self, kind: str, instance: str, value: Any) -> None:
         """Keep explicitly labelled command-derived state for write-only BLE."""
+        key = (kind, instance)
+        if self.ceiling_color and key in COLOR_KEYS and (key != KELVIN or value):
+            self.ceiling_color.assumed(key)
+            if key == KELVIN:
+                self.states.pop(RGB, None)
+                self.assumed_keys.discard(RGB)
         self.states[(kind, instance)] = value
         self.assumed_keys.add((kind, instance))
         self.state_times[(kind, instance)] = monotonic()

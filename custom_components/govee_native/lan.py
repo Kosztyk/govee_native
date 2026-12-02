@@ -200,6 +200,10 @@ class GoveeLan:
                     matched = abs(actual - expected) <= 150
                 elif state_field == "color" and isinstance(actual, dict):
                     matched = all(type(actual.get(k)) is int and abs(actual[k] - v) <= 2 for k, v in expected.items())
+                if device.ceiling_color and state_field in ("color", "colorTemInKelvin"):
+                    report = device.ceiling_color.reports.get("lan", {})
+                    mode = "rgb" if state_field == "color" else "color_temp"
+                    matched = matched and report.get("result") == "accepted" and device.ceiling_color.mode == mode
                 self._note_write_result(device, matched)
                 return matched
             except asyncio.TimeoutError:

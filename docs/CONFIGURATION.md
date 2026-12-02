@@ -36,6 +36,7 @@ Open **Settings → Devices & services → Govee Native → Configure**.
 | Prefer Bluetooth | Off | Tries Bluetooth before LAN and account MQTT for commands with supported Bluetooth frames. |
 | H6199 firmware protocol profile | Original / `classic` | Chooses original or updated native command formats. |
 | Configure segment controls | Off | Opens a form to choose devices and individual, grouped, both, or disabled segment entities. Other devices retain their settings. |
+| Use Developer API for cloud color on these H60A1 lights | Empty selection | Select a ceiling light to send its whole-light RGB and white-temperature cloud commands through the Developer API. This appears for H60A1 devices with an advertised OpenAPI color capability. MQTT feedback and brightness commands keep their normal routes. Clear the selection to restore the usual route. |
 | Set a Bluetooth address | Off | Opens an additional form to select a supported light and store its actual Bluetooth MAC address. |
 
 Submitting options preserves existing saved Bluetooth addresses. The temporary
@@ -96,3 +97,11 @@ sending anything. Segment colours remain last-command assumptions.
 
 See [Response and segment controls](RESPONSIVENESS_AND_SEGMENTS.md) for model
 corrections, independent ceiling-light zones and additional sensor support.
+
+## OpenAPI temperature units
+
+In **Settings → Devices & services → Govee Native → Configure**, choose **Configure OpenAPI temperature units by device**. This option appears when the integration discovers a temperature device through the Developer API. Select the devices and choose **Automatic**, **Celsius** or **Fahrenheit**. Automatic clears the manual override for the selected devices.
+
+For cloud readings, a manual input unit takes priority. Automatic checks the measurement’s own metadata first. For the primary ambient sensor, it next considers a consistent unit on the current heater or kettle target. It then uses discovery metadata, the app preference, and finally a model fallback. Unrecognised models default to Celsius. A unitless probe defaults to Celsius. The H5074 and H5106 use Fahrenheit as the fallback for unitless OpenAPI readings.
+
+Home Assistant controls the display unit. The override applies only to OpenAPI. Supported binary MQTT readings and compact integer app readings are decoded directly in Celsius. Generic MQTT temperature fields use explicit metadata, the app preference or a model fallback. Firmware coverage for unitless MQTT fields varies.

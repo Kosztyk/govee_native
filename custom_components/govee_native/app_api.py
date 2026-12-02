@@ -240,12 +240,13 @@ def normalize_app_device(raw: dict) -> dict:
         try: last = json.loads(last)
         except (TypeError, ValueError): last = {}
     if not isinstance(last, dict):last = {}
+    from .temperature import display_preference
     return {
         "device": str(identity), "sku": str(sku),
         "name": str(raw.get("deviceName") or raw.get("name") or sku),
         "topic": str(settings.get("topic") or raw.get("topic") or ""),
         "battery": raw.get("battery") if raw.get("battery") is not None else last.get("battery"),
-        "fahrenheit": settings.get("fahOpen") if type(settings.get("fahOpen")) is bool else None,
+        "fahrenheit": display_preference(settings),
         "last": last,
         "ble_address": str(settings.get("bleAddress") or raw.get("bleAddress") or ""),
         "ble_name": str(settings.get("bleName") or raw.get("bleName") or ""),

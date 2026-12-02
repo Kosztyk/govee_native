@@ -60,7 +60,9 @@
           "configure_bluetooth": "Set a Bluetooth address for a supported light",
           "h6199_profile": "H6199 firmware protocol profile",
           "daily_request_budget": "Developer API read budget per day (control keeps a reserve)",
-          "configure_segments": "Configure segment controls for devices"
+          "configure_segments": "Configure segment controls for devices",
+          "configure_temperature": "Configure OpenAPI temperature units by device",
+          "h60a1_openapi_color_devices": "Use Developer API for cloud color on these H60A1 lights"
         }
       },
       "bluetooth": {
@@ -78,11 +80,20 @@
           "device_ids": "Devices",
           "mode": "Segment controls"
         }
+      },
+      "temperature": {
+        "title": "OpenAPI temperature units",
+        "description": "Select devices that report temperatures through OpenAPI. Automatic uses reported units, the app preference and known model defaults. Choose Celsius or Fahrenheit to specify the OpenAPI input unit.",
+        "data": {
+          "device_ids": "Temperature devices",
+          "unit": "OpenAPI input unit"
+        }
       }
     },
     "error": {
       "invalid_bluetooth_address": "Select a supported light and enter its six-byte Bluetooth MAC address.",
-      "invalid_segment_selection": "Select discovered devices and a segment display mode."
+      "invalid_segment_selection": "Select discovered devices and a segment display mode.",
+      "invalid_temperature_selection": "Select discovered temperature devices and a valid input unit."
     },
     "abort": {
       "no_bluetooth_devices": "No supported H6199 or H1270 light was discovered.",

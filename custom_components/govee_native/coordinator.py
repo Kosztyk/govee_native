@@ -21,6 +21,7 @@ from .app_mqtt import GoveeAppMqtt, mqtt_control
 from .app_models import discover_app_device, mqtt_state_packet
 from .const import SCENE, DIY_COLOR
 from .models import Device, InvalidCapabilityValue
+from .h60a1 import COLOR_KEYS, OPENAPI_COLOR_DEVICES
 from .one_click import OneClickShortcut, parse_one_click_shortcuts
 from .lan import GoveeLan
 from .h6199 import add_capabilities
@@ -231,7 +232,10 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, Device]]):
             })
             if incoming.app_source:
                 current.app_source = True
+                preference = current.app_data.get("fahrenheit")
                 current.app_data = incoming.app_data
+                if current.app_data.get("fahrenheit") is None and type(preference) is bool:
+                    current.app_data["fahrenheit"] = preference
             if incoming.cloud_source:
                 current.cloud_source = True
                 current.cloud_capabilities = incoming.cloud_capabilities | catalog_keys
@@ -239,6 +243,11 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, Device]]):
         else:
             current = incoming
             self.devices[incoming.device_id] = current
+        from .temperature import OPTION_KEY, TEMPERATURE_MODES
+        options = getattr(self.config_entry, "options", {})
+        overrides = options.get(OPTION_KEY, {})
+        override = overrides.get(current.device_id, "auto") if isinstance(overrides, dict) else "auto"
+        current.temperature_unit_override = override if override in TEMPERATURE_MODES else "auto"
         current.local_settings["protocol_profile"] = self.h6199_profile
         add_capabilities(current)
         add_model_capabilities(current)
@@ -337,7 +346,10 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, Device]]):
                         if self.config_entry:
                             self.hass.config_entries.async_schedule_reload(self.config_entry.entry_id)
                     if dev:
+                        preference = dev.app_data.get("fahrenheit")
                         dev.app_data=payload["private"]
+                        if dev.app_data.get("fahrenheit") is None and type(preference) is bool:
+                            dev.app_data["fahrenheit"] = preference
                         dev.app_source=True
                         readings = app_thermometer_report(dev)
                         if readings:
@@ -430,8 +442,10 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, Device]]):
         self._apply_report(dev, states, "mqtt")
 
     def _apply_report(self, dev: Device, states: dict, source: str) -> None:
+        previous_contact = dev.ceiling_color.last_color_contact if dev.ceiling_color else None
         states = dev.report(states, source)
-        if not states:
+        color_contact = bool(dev.ceiling_color and dev.ceiling_color.last_color_contact != previous_contact)
+        if not states and not color_contact:
             return
         if source == "mqtt":
             self._mqtt_seen[dev.device_id] = monotonic()
@@ -440,7 +454,7 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, Device]]):
         self.last_confirmed_device_update = self.hass.loop.time()
         # Clear a pending write only when the device actually reports the
         # requested property with the requested value.
-        self.confirmation.on_report(dev, states)
+        self.confirmation.on_report(dev, states, color_contact=color_contact)
         self.save_runtime_later()
         self.async_set_updated_data(dict(self.devices))
 
@@ -509,7 +523,10 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, Device]]):
                 self.confirmed_commands += 1
                 self.async_set_updated_data(dict(self.devices))
                 return
-            if self.mqtt_healthy(device):
+            use_cloud_color = bool(device.ceiling_color and (kind, instance) in COLOR_KEYS
+                                   and self.api and device.cloud_source and (kind, instance) in device.cloud_capabilities
+                                   and device.device_id in getattr(self.config_entry, "options", {}).get(OPENAPI_COLOR_DEVICES, ()))
+            if not use_cloud_color and self.mqtt_healthy(device):
                 outlet = native_outlet_value(device, instance, value)
                 cmd = ("turn", {"val": outlet}, 0) if outlet is not None else mqtt_control(kind, instance, value, device.sku)
                 passthrough = frames is not None and (cmd is None or device.sku.upper() in {"H1232", "H1252"})
@@ -518,6 +535,7 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, Device]]):
                                       "device": device.device_id, "sku": device.sku}, 0)
                 if cmd is not None:
                     pending = None if passthrough or outlet is not None else self.confirmation.prepare(device, kind, instance, value, generation)
+                    sent_at = monotonic()
                     try:
                         await self.mqtt.publish(device.app_data["topic"], cmd[0], cmd[1], cmd_version=cmd[2])
                     except Exception as exc:
@@ -525,16 +543,12 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, Device]]):
                         self.mark_mqtt_unresponsive(device)
                         _LOGGER.debug("MQTT send failed (%s); trying another transport", type(exc).__name__)
                     else:
-                        device.last_command_transport = "mqtt"
-                        # A report can arrive before publish returns. Preserve
-                        # that real state rather than re-marking it assumed.
-                        if pending is None or self.pending_commands.get((device.device_id, kind, instance)) is pending:
-                            self._assume_write(device, kind, instance, value, "mqtt_published_unconfirmed")
-                        self.confirmation.start(pending)
+                        self._finish_write(device, kind, instance, value, pending, sent_at,
+                                           "mqtt", "mqtt_published_unconfirmed")
                         if pending is None:
                             self.create_background(self.async_query_status(device=device), "Govee native readback")
                         return
-            elif self.mqtt and self.mqtt.connected and device.app_data.get("topic"):
+            elif not use_cloud_color and self.mqtt and self.mqtt.connected and device.app_data.get("topic"):
                 self.create_background(self.async_query_status(device=device), "Govee MQTT health query")
             if frames and await self._async_ble_control(device, kind, instance, value, frames):
                 return
@@ -549,11 +563,22 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, Device]]):
                 for batch in values:
                     device.validate(kind, instance, batch)
                 pending = self.confirmation.prepare(device, kind, instance, value, generation) if self.mqtt_healthy(device) else None
+                if pending and device.ceiling_color and (kind, instance) in COLOR_KEYS:
+                    pending.sent_via_openapi = True
+                sent_at = monotonic()
                 try:
                     for batch in values:
+                        batch_started = monotonic()
                         await self.api.control(device.sku, device.device_id, kind, instance, batch)
                         if kind == SEGMENT:
                             device.last_command_transport = "openapi"
+                            if device.ceiling_color:
+                                reported_at = device.ceiling_color.segment_reports_at
+                                outstanding = [i for i in batch["segment"] if reported_at.get((instance, i), 0) <= batch_started]
+                                if not outstanding:
+                                    device.last_command_result = "device_report_received"
+                                    continue
+                                batch = {**batch, "segment": outstanding}
                             self._assume_write(device, kind, instance, batch, "api_accepted_unconfirmed")
                 except GoveeAuthError as exc:
                     self.confirmation.discard(pending)
@@ -565,16 +590,34 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, Device]]):
                     device.last_command_result = "failed"
                     self.async_set_updated_data(dict(self.devices))
                     raise
-                device.last_command_transport = "openapi"
-                if pending is None or self.pending_commands.get((device.device_id, kind, instance)) is pending:
-                    self._assume_write(device, kind, instance, value, "api_accepted_unconfirmed")
-                self.confirmation.start(pending)
+                if kind == SEGMENT and device.ceiling_color:
+                    self.async_set_updated_data(dict(self.devices))
+                else:
+                    self._finish_write(device, kind, instance, value, pending, sent_at,
+                                       "openapi", "api_accepted_unconfirmed")
                 if refresh and self.api.can_poll():
                     self.create_background(self.async_request_refresh(), "Govee cloud readback")
                 return
             device.last_command_result = "failed"
             self.async_set_updated_data(dict(self.devices))
             raise GoveeError("No responsive transport; enable Bluetooth/LAN or provide a valid Developer API key")
+
+    def _finish_write(self, device, kind, instance, value, pending, sent_at, transport, result):
+        device.last_command_transport = transport
+        waiting = pending is None or self.pending_commands.get((device.device_id, kind, instance)) is pending
+        if device.ceiling_color and (kind, instance) in COLOR_KEYS:
+            device.ceiling_color.requested((kind, instance), value, transport)
+            # The color may have changed while publishing, even for a repeated
+            # request for which no confirmation timer was necessary.
+            if device.ceiling_color.last_push_at > sent_at:
+                if pending is None:
+                    device.last_command_result = "device_report_received"
+                waiting = False
+        if waiting:
+            self._assume_write(device, kind, instance, value, result)
+        elif device.ceiling_color:
+            self.async_set_updated_data(dict(self.devices))
+        self.confirmation.start(pending)
 
     async def async_retry_confirmed_miss(self, pending):
         """Retry once only when a fresh report still contains the old value."""
@@ -584,13 +627,20 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, Device]]):
                 return
             if not device.cloud_source or (pending.kind, pending.instance) not in device.cloud_capabilities:
                 return
+            sent_at = monotonic()
             try:
                 await self.api.control(device.sku, device.device_id, pending.kind, pending.instance, pending.value)
             except GoveeError:
                 return
-            self._assume_write(device, pending.kind, pending.instance, pending.value, "retried_unconfirmed")
+            if device.ceiling_color and (pending.kind, pending.instance) in COLOR_KEYS:
+                self._finish_write(device, pending.kind, pending.instance, pending.value,
+                                   None, sent_at, "openapi", "retried_unconfirmed")
+            else:
+                self._assume_write(device, pending.kind, pending.instance, pending.value, "retried_unconfirmed")
 
     def _assume_write(self, device, kind, instance, value, result) -> None:
+        if device.ceiling_color and (kind, instance) in COLOR_KEYS and result == "lan_sent_unconfirmed":
+            device.ceiling_color.requested((kind, instance), value, "lan")
         device.assume(kind, instance, value)
         device.last_command_result = result
         from .const import SEGMENT
@@ -608,6 +658,8 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, Device]]):
             self.save_runtime_later()
         if kind == SEGMENT:
             if instance == "segmentedColorRgb":
+                if device.ceiling_color:
+                    device.ceiling_color.reported_segments.difference_update(value["segment"])
                 device.segment_colors.update({i: value["rgb"] for i in value["segment"]})
                 remembered = device.local_settings.setdefault("segment_last_colors", {})
                 if value["rgb"]:
@@ -620,8 +672,7 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, Device]]):
                     if len(colors) == 1 and None not in colors:
                         zone["rgb"] = colors.pop()
             elif instance == "segmentedBrightness":
-                device.local_settings.setdefault("segment_brightness", {}).update(
-                    {str(i): value["brightness"] for i in value["segment"]})
+                device.set_segment_brightness(value["segment"], value["brightness"])
             self.save_runtime_later()
         if kind == "devices.capabilities.color_setting" and instance == "colorRgb":
             device.assume(kind, "colorTemperatureK", 0)

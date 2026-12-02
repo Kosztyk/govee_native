@@ -2,7 +2,8 @@
 from homeassistant.components.sensor import SensorEntity, SensorDeviceClass, SensorStateClass
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.const import PERCENTAGE
+from homeassistant.const import PERCENTAGE, UnitOfTemperature
+from .temperature import is_temperature
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import DOMAIN, PROPERTY
@@ -55,22 +56,10 @@ class GoveeSensor(GoveeEntity,SensorEntity):
         if instance in MEASUREMENTS:
             self._attr_device_class,self._attr_native_unit_of_measurement=MEASUREMENTS[instance]
             self._attr_state_class = SensorStateClass.MEASUREMENT
-        if instance in ("sensorTemperature", "sensorTemperature2") or instance.endswith("Temperature"):
+        if is_temperature(kind, instance):
             self._attr_device_class = SensorDeviceClass.TEMPERATURE
-            self._attr_native_unit_of_measurement = "°C"
+            self._attr_native_unit_of_measurement = UnitOfTemperature.CELSIUS
             self._attr_state_class = SensorStateClass.MEASUREMENT
-
-    @property
-    def native_unit_of_measurement(self):
-        if self._attr_device_class == SensorDeviceClass.TEMPERATURE and self.instance in ("sensorTemperature", "sensorTemperature2"):
-            if self.device.sku.upper() in {"H7152", "H5106"}:
-                return "°C"
-            unit = self.device.app_data.get("fahrenheit")
-            if type(unit) is bool:
-                return "°F" if unit else "°C"
-            if self.device.sku.upper() in {"H5179", "H5310", "H5111", "H5109", "H5110", "H5053", "H5171", "H5103"}:
-                return "°F"
-        return self._attr_native_unit_of_measurement
 
     @property
     def native_value(self):

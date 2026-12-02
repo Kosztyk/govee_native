@@ -90,10 +90,15 @@ def restore_segments(device, data):
     if isinstance(brightness, dict):
         device.local_settings["segment_brightness"] = {
             str(i): v for i in allowed if type(v := brightness.get(str(i))) is int and 0 <= v <= 100}
+    previous = data.get("last_brightness", {})
+    if device.ceiling_color and isinstance(previous, dict):
+        device.local_settings["segment_last_brightness"] = {
+            str(i): v for i in allowed if type(v := previous.get(str(i))) is int and 0 < v <= 100}
 
 
 def segment_snapshot(device):
     return {"colors": {str(k): v for k, v in device.segment_colors.items()},
+            **({"last_brightness": device.local_settings.get("segment_last_brightness", {})} if device.ceiling_color else {}),
             "remembered": device.local_settings.get("segment_last_colors", {}),
             "brightness": device.local_settings.get("segment_brightness", {}),
             "zones": device.local_settings.get("zones", {})}

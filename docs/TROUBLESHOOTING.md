@@ -93,3 +93,32 @@ Include Home Assistant and integration versions, device SKU/firmware, enabled
 connections, exact steps, relevant logs and downloaded integration diagnostics.
 Review files before posting. Remove account credentials, tokens and unrelated
 personal details. Report problems at [GitHub Issues](https://github.com/Kosztyk/govee_native/issues).
+
+## Temperature differs from the Govee app
+
+Compare the same device at the same time and check the unit next to its Home Assistant value. A room at 71.6 °F is 22 °C. Issue #3 affected H5106 cloud readings that Home Assistant converted to Fahrenheit a second time. The reporter confirmed that v0.5.4b1 matched the app. A fix to new readings leaves older recorder history intact. [Reporter confirmation](https://github.com/Kosztyk/govee_native/issues/3#issuecomment-7306646218)
+
+If an OpenAPI device still reports the wrong temperature, select its input unit under **Configure → Configure OpenAPI temperature units by device**. Check `temperature_sources` in the integration diagnostics to see which transport supplied the last accepted reading. For OpenAPI it includes the input unit and how the integration selected it. For app and MQTT reports it identifies the transport and the normalized Celsius value’s unit. [Configuration](CONFIGURATION.md#openapi-temperature-units)
+
+A faulty or missing channel can show an empty value while other sensors continue reporting. In 0.5.4b2 a missing compact app field also falls back to its plain counterpart when available. Hardware reports document the same temperature-unit problem on the H5074 and on heaters. [H5074](https://github.com/lasswellt/govee-homeassistant/issues/317) · [H713B](https://github.com/lasswellt/govee-homeassistant/issues/129)
+
+## H60A1 ceiling light colors
+
+The H60A1 has a front light and an RGBIC backlight. The main Home Assistant entity addresses the fixture's whole-light color capability. Each of the 13 numbered entities addresses a segment. Firmware and the active effect can affect which part of the fixture visibly responds to a whole-light command. [Govee product description](https://us.govee.com/products/govee-rgbww-rgbic-smart-ceiling-light) · [govee2mqtt H60A1 report](https://github.com/wez/govee2mqtt/issues/533)
+
+1. Select a static color in Govee Home. In Home Assistant, open **Developer Tools → Actions** and run the example below. Look at the front and backlight separately. Compare the same physical part with the same RGB and about 30% brightness in Govee Home. Red, green and blue make a channel or zone difference easier to identify.
+2. Change the front color in Govee Home, first to white and then back to orange. Check the main entity under **Developer Tools → States** after the app change and again after the next cloud poll. The tester's orange corresponds to about 22° hue and 94.1% saturation.
+3. Set a single segment to blue, then change only that segment's brightness. Its hue should stay blue. Other segments can show an unknown or last-known color when the fixture returns empty per-segment state. The segment attribute `segment_color_source` says whether an explicit report supplied the color.
+4. If the front still shows a different hue, open **Settings → Devices & services → Govee Native → Configure**. Select the ceiling light under **Use Developer API for cloud color on these H60A1 lights**, then repeat step 1 with the same brightness. This tests the advertised OpenAPI color command while MQTT continues receiving state. An error from the selected API route appears as a failed action. Clear the selection to resume the default route.
+5. Immediately after each comparison, download the Govee Native integration diagnostics. The H60A1's `whole_light_color` section contains the last requested RGB or Kelvin and its transport, the most recent color fields from each reporting source, UTC timestamps, and how the integration interpreted them. Share this section, the firmware version and which physical part changed for each command. A screenshot or side-by-side photo taken with the same exposure can help.
+
+```yaml
+action: light.turn_on
+target:
+  entity_id: light.wohnzimmer_ceiling_light
+data:
+  rgb_color: [255, 103, 15]
+  brightness: 76
+```
+
+A published H60A1 snapshot lists a red RGB preset alongside a positive white temperature and empty segment fields. When both presets arrive together, the integration preserves the last identifiable whole-light color. On a fresh startup it can show an unknown color until a usable report or a new command arrives. [H60A1 device capture](https://github.com/lasswellt/govee-homeassistant/blob/main/docs/device-catalog.md#h60a1)

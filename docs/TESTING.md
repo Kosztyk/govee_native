@@ -83,3 +83,25 @@ ordinary save-path check does not certify every browser interaction or input.
    in between. Verify that the light plays it both times. The reporter verified
    their original patch on Curtain Lights. The release regression tests simulate
    the Govee responses. [Issue #1](https://github.com/Kosztyk/govee_native/issues/1)
+
+## H60A1 color regression results
+
+Versions 0.5.4b3 and 0.5.4 passed 300 tests each, including the 273 from 0.5.4b2 and 27 H60A1 cases. Network calls were simulated against Home Assistant 2026.11.0 with Python 3.14.10. The five dependency deprecation warnings also occurred in 0.5.4b2.
+
+On 0.5.3 a simulated device reply containing RGB `[255, 103, 15]` after a 4000 K white report serialized in Home Assistant as `[255, 206, 166]`. The same test on 0.5.4b3 yields the reported orange. An independent reproduction on 0.5.3 showed a group brightness change writing white and a remembered color before sending brightness. Version 0.5.4b3 sends one brightness command in that case.
+
+The tests also exercise both cloud capability orders, unambiguous cloud-only updates, MQTT replies arriving during a write, invalid and empty fields, individual and grouped segments, previous segment levels after restart, and cloud route selection. The published H60A1 capture supplies the ambiguous OpenAPI values and empty segment fields. Explicit per-segment reports are synthetic test inputs. A physical comparison requires the reporter's fixture. [Device capture](https://github.com/lasswellt/govee-homeassistant/blob/main/docs/device-catalog.md#h60a1)
+
+## Temperature regression results
+
+| Version | Passing tests |
+|---|---:|
+| 0.5.3 | 189 |
+| 0.5.4b1 | 254 |
+| 0.5.4b2 | 273 |
+
+These runs used Python 3.14.10 and Home Assistant 2026.11.0. All three produced five deprecation warnings in Home Assistant HTTP and the backoff dependency. Runtime lint and compilation also passed. Run `python -m pytest -q` for the full suite and `python temperature_beta_smoke.py` for the standalone parser check.
+
+The H5106 entity tests exercise Home Assistant’s own Celsius and Fahrenheit state serialization as OpenAPI polling and MQTT alternate. A late poll also has to preserve a newer sensor report. Two published H5106 frames decode to 19.0 °C, 54.2% humidity and 1 µg/m³ PM2.5, and 25.1 °C, 54.8% humidity and 0 µg/m³ PM2.5. [Device captures](https://github.com/lasswellt/govee-homeassistant/issues/200#issuecomment-5679269346)
+
+Further cases cover legacy cloud representations, missing fields, app fallbacks, heater unit precedence and options on light-only installations. The independent physical comparison in issue #3 was performed with 0.5.4b1. Version 0.5.4b2 was tested locally. [Reporter confirmation](https://github.com/Kosztyk/govee_native/issues/3#issuecomment-7306646218)

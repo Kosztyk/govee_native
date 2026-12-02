@@ -105,7 +105,7 @@ def mqtt_state_packet(raw: dict) -> tuple[str, dict]:
     kelvin = state.get("colorTemInKelvin")
     if type(kelvin) is int and 2000 <= kelvin <= 9000:
         values[("devices.capabilities.color_setting", "colorTemperatureK")] = kelvin
-    elif kelvin == 0:
+    elif type(kelvin) is int and kelvin == 0:
         # A confirmed color-mode report, not a bogus Kelvin readback.
         values[("devices.capabilities.color_setting", "colorTemperatureK")] = 0
     color = state.get("color")
