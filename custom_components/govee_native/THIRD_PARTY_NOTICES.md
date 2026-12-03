@@ -1,4 +1,12 @@
-# Third-party protocol work
+# Third-party notices
+
+## Brand image
+
+The [Govee icon](brand/icon.png) identifies Govee-compatible devices. It comes
+from the [Home Assistant brands repository](https://github.com/home-assistant/brands/blob/master/custom_integrations/govee/icon.png).
+The Govee brand mark belongs to its respective owner.
+
+## Protocol work
 
 Govee Native adapts protocol layouts, model corrections and the energy-counter
 and encrypted-Bluetooth helpers from the user-supplied Govee Cloud Integration
