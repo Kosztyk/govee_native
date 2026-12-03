@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Add a Display switch for the H7124 air purifier, matching the Govee Home app's Display setting. It turns the panel LEDs on or off with the app's `ptReal` frame (`33 16 01` / `33 16 00`), sent over the existing MQTT passthrough path.
+
 ## 0.5.4
 
 - Fix H60A1 whole-light color readback when the lamp switches from white to RGB. An ambiguous cloud snapshot preserves the most recent identifiable color. Add source and timestamp details to diagnostics. [Issue #2](https://github.com/Kosztyk/govee_native/issues/2)

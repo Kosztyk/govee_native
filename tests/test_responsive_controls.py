@@ -511,3 +511,31 @@ async def test_outlet_master_addresses_all_sockets(coordinator, sku, power, wire
     await c.async_control(d, ON_OFF, "powerSwitch", power)
     assert next(call[2] for call in c.mqtt.calls if call[1] == "turn") == {"val": wire}
     assert all(d.state(TOGGLE, f"socketToggle{i}") == power for i in (1, 2, 3))
+
+
+def purifier(sku="H7124"):
+    device = Device.from_payload({"sku": sku, "device": "purifier-test", "type": "devices.types.air_purifier",
+                                  "capabilities": [{"type": ON_OFF, "instance": "powerSwitch"}]})
+    add_model_capabilities(device)
+    return device
+
+
+@pytest.mark.parametrize("sku,expected", [("H7124", True), ("H7126", False), ("H6199", False)])
+def test_display_toggle_only_for_h7124(sku, expected):
+    assert purifier(sku).has(TOGGLE, "displayToggle") is expected
+
+
+@pytest.mark.parametrize("value,wire", [(1, "MxYBAAAAAAAAAAAAAAAAAAAAACQ="), (0, "MxYAAAAAAAAAAAAAAAAAAAAAACU=")])
+def test_h7124_display_frames_match_app_packets(value, wire):
+    packet = control_frames(purifier(), TOGGLE, "displayToggle", value)[0]
+    assert valid_frame(packet) and base64.b64encode(packet).decode() == wire
+
+
+async def test_h7124_display_is_sent_as_ptreal(coordinator):
+    c = coordinator;d = next(iter(c.devices.values()));d.sku = "H7124"
+    add_model_capabilities(d);c.mqtt = FakeMqtt(c, confirm=False)
+    make_mqtt_responsive(c)
+    await c.async_control(d, TOGGLE, "displayToggle", 0)
+    sent = next(call[2] for call in c.mqtt.calls if call[1] == "ptReal")
+    assert sent["command"] == ["MxYAAAAAAAAAAAAAAAAAAAAAACU="]
+

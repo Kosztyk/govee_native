@@ -529,7 +529,7 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, Device]]):
             if not use_cloud_color and self.mqtt_healthy(device):
                 outlet = native_outlet_value(device, instance, value)
                 cmd = ("turn", {"val": outlet}, 0) if outlet is not None else mqtt_control(kind, instance, value, device.sku)
-                passthrough = frames is not None and (cmd is None or device.sku.upper() in {"H1232", "H1252"})
+                passthrough = frames is not None and (cmd is None or device.sku.upper() in {"H1232", "H1252", "H7124"})
                 if passthrough:
                     cmd = ("ptReal", {"command": [base64.b64encode(f).decode() for f in frames],
                                       "device": device.device_id, "sku": device.sku}, 0)
