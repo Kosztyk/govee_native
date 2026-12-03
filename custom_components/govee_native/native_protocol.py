@@ -25,6 +25,9 @@ def control_frames(device, kind, instance, value):
         if kind == "govee_native.zone" and instance in ("mainPanel", "ring"):
             mask = 1 << 16 if instance == "mainPanel" else 0xFFFF
             return masked_frame(value["instance"], value, mask)
+    if device.sku.upper() == "H7124" and kind == TOGGLE and instance == "displayToggle":
+        # Display LEDs on/off, as sent by the Govee Home app (also used by homebridge-govee).
+        return [frame(0x33, 0x16, int(bool(value)))]
     if device.sku.upper() == "H1270":
         if kind == ON_OFF and instance == "powerSwitch":
             return [frame(0x33, 1, int(bool(value)))]
