@@ -12,14 +12,18 @@ from homeassistant.exceptions import HomeAssistantError
 from custom_components.govee_native import confirmation
 from custom_components.govee_native.api import GoveeAPI, GoveeRateLimit
 from custom_components.govee_native.capabilities import add_model_capabilities, segment_indices
-from custom_components.govee_native.const import COLOR, ON_OFF, PROPERTY, RANGE, SEGMENT, TOGGLE
+from custom_components.govee_native.app_models import discover_app_device
+from custom_components.govee_native.const import COLOR, DOMAIN, ON_OFF, PROPERTY, RANGE, SEGMENT, TOGGLE
 from custom_components.govee_native.energy_counter import EnergyCounter
+from custom_components.govee_native.fan import GoveeFan
 from custom_components.govee_native.h6199 import frame, valid_frame
+from custom_components.govee_native.inventory import InventoryCache
 from custom_components.govee_native.light import GoveeSegmentLight, GoveeSegmentGroup, GoveeZoneLight
 from custom_components.govee_native.models import Device
 from custom_components.govee_native.native_protocol import control_frames
 from custom_components.govee_native.reports import extra_report, app_thermometer_report
-from custom_components.govee_native.runtime_store import restore_segments, segment_snapshot
+from custom_components.govee_native.runtime_store import restore_segments, segment_snapshot, restore_settings, settings_snapshot
+from custom_components.govee_native.switch import async_setup_entry as setup_switches
 from custom_components.govee_native.sensor import GoveeEnergySensor
 from homeassistant.util import dt as dt_util
 from test_runtime import FakeMqtt, make_mqtt_responsive
@@ -513,16 +517,37 @@ async def test_outlet_master_addresses_all_sockets(coordinator, sku, power, wire
     assert all(d.state(TOGGLE, f"socketToggle{i}") == power for i in (1, 2, 3))
 
 
-def purifier(sku="H7124"):
+def purifier(sku="H7124", *, advertised=False):
+    binary = {"dataType": "ENUM", "options": [{"name": "Off", "value": 0}, {"name": "On", "value": 1}]}
+    caps = [{"type": ON_OFF, "instance": "powerSwitch", "parameters": binary}]
+    if advertised:
+        caps.append({"type": TOGGLE, "instance": "displayToggle", "parameters": binary})
     device = Device.from_payload({"sku": sku, "device": "purifier-test", "type": "devices.types.air_purifier",
-                                  "capabilities": [{"type": ON_OFF, "instance": "powerSwitch"}]})
-    add_model_capabilities(device)
+                                  "capabilities": caps})
+    device.cloud_source = True
+    device.cloud_capabilities = set(device.capabilities)
     return device
+
+
+def app_purifier(sku="H7124"):
+    return Device.from_payload(discover_app_device({
+        "sku": sku, "device": "purifier-test", "deviceName": "Purifier",
+        "deviceExt": {"deviceSettings": '{"topic":"GD/purifier"}'},
+    }))
+
+
+async def display_switches(c):
+    c.hass.data[DOMAIN] = {"test": c}
+    entities = []
+    await setup_switches(c.hass, SimpleNamespace(entry_id="test"), entities.extend)
+    return [e for e in entities if e.instance == "displayToggle"]
 
 
 @pytest.mark.parametrize("sku,expected", [("H7124", True), ("H7126", False), ("H6199", False)])
 def test_display_toggle_only_for_h7124(sku, expected):
-    assert purifier(sku).has(TOGGLE, "displayToggle") is expected
+    device = app_purifier(sku)
+    add_model_capabilities(device)
+    assert device.has(TOGGLE, "displayToggle") is expected
 
 
 @pytest.mark.parametrize("value,wire", [(1, "MxYBAAAAAAAAAAAAAAAAAAAAACQ="), (0, "MxYAAAAAAAAAAAAAAAAAAAAAACU=")])
@@ -531,11 +556,146 @@ def test_h7124_display_frames_match_app_packets(value, wire):
     assert valid_frame(packet) and base64.b64encode(packet).decode() == wire
 
 
-async def test_h7124_display_is_sent_as_ptreal(coordinator):
-    c = coordinator;d = next(iter(c.devices.values()));d.sku = "H7124"
-    add_model_capabilities(d);c.mqtt = FakeMqtt(c, confirm=False)
-    make_mqtt_responsive(c)
-    await c.async_control(d, TOGGLE, "displayToggle", 0)
-    sent = next(call[2] for call in c.mqtt.calls if call[1] == "ptReal")
-    assert sent["command"] == ["MxYAAAAAAAAAAAAAAAAAAAAAACU="]
+async def test_h7124_no_native_display_without_topic(coordinator):
+    c = coordinator
+    c.api = cloud_api()
+    c._merge_device(purifier())
+    assert await display_switches(c) == []
 
+
+async def test_h7124_old_inventory_drops_unusable_native_display(coordinator):
+    c = coordinator
+    c.api = cloud_api()
+    # The merged PR cached the synthetic toggle even for API-only purifiers.
+    device = purifier(advertised=True)
+    device.cloud_capabilities.remove((TOGGLE, "displayToggle"))
+    cache = InventoryCache(c.hass, "old")
+    cache.store = SimpleNamespace(async_save=AsyncMock(), async_load=AsyncMock())
+    await cache.save({device.device_id: device})
+    cache.store.async_load.return_value = cache.store.async_save.call_args.args[0]
+    restored = (await cache.load())[device.device_id]
+    c._merge_device(restored)
+    assert not restored.has(TOGGLE, "displayToggle")
+    assert await display_switches(c) == []
+
+
+async def test_h7124_cached_topic_without_app_account_is_not_a_route(coordinator):
+    c = coordinator
+    c.api = cloud_api()
+    c._merge_device(app_purifier())
+    c._merge_device(purifier())
+    assert c.app is None and c.mqtt is None
+    assert await display_switches(c) == []
+
+
+async def test_h7124_preserves_advertised_cloud_display(coordinator):
+    c = coordinator
+    c.api = cloud_api()
+    device = purifier(advertised=True)
+    c._merge_device(device)
+    switch, = await display_switches(c)
+    assert switch.available
+    await switch.async_turn_on()
+    c.api.control.assert_awaited_once_with("H7124", device.device_id, TOGGLE, "displayToggle", 1)
+
+
+async def test_h7124_display_is_sent_as_ptreal(coordinator):
+    c = coordinator
+    device = app_purifier()
+    c._merge_device(device)
+    c._merge_device(purifier())
+    c.api = cloud_api()
+    c.app = Mock()
+    switch, = await display_switches(c)
+    assert not switch.available
+    c.mqtt = FakeMqtt(c, confirm=False)
+    power = {"device": device.device_id, "state": {"onOff": 1}}
+    c.mqtt_update(power)
+    assert switch.available and switch.name == "Display"
+    assert switch.extra_state_attributes["state_assumed"]
+    await switch.async_turn_on()
+    c.mqtt_update(power)
+    assert switch.is_on and (TOGGLE, "displayToggle") in device.assumed_keys
+    restored = app_purifier()
+    add_model_capabilities(restored)
+    restore_settings(restored, settings_snapshot(device))
+    assert restored.state(TOGGLE, "displayToggle") == 1
+    assert (TOGGLE, "displayToggle") in restored.assumed_keys
+    await switch.async_turn_off()
+    assert not switch.is_on and device.state(ON_OFF, "powerSwitch") == 1
+    sent = [(topic, data["command"]) for topic, cmd, data, _ in c.mqtt.calls if cmd == "ptReal"]
+    assert sent == [("GD/purifier", ["MxYBAAAAAAAAAAAAAAAAAAAAACQ="]),
+                    ("GD/purifier", ["MxYAAAAAAAAAAAAAAAAAAAAAACU="])]
+    c.api.control.assert_not_awaited()
+    c.mqtt.connected = False
+    assert not switch.available
+    c.mqtt.connected = True
+    c.mark_mqtt_unresponsive(device)
+    assert not switch.available
+    c.mqtt_update(power)
+    assert switch.available
+
+
+async def test_h7124_app_only_power_report_establishes_contact(coordinator):
+    c = coordinator
+    device = app_purifier()
+    c._merge_device(device)
+    c.mqtt = FakeMqtt(c, confirm=False)
+    switch, = await display_switches(c)
+    c.mqtt_update({"device": device.device_id, "msg": {"cmd": "turn", "data": {"val": 1}}})
+    c.mqtt_update({"device": device.device_id, "state": {"onOff": 9}})
+    assert not c.mqtt_healthy(device)
+    c.last_update_success = False
+    c.mqtt_update({"device": device.device_id, "state": {"onOff": 1}})
+    assert c.mqtt_healthy(device) and switch.available
+    assert not c.last_update_success
+    assert not device.has(ON_OFF, "powerSwitch")
+    assert device.state(TOGGLE, "displayToggle") is None
+    await switch.async_turn_on()
+    assert any(call[1] == "ptReal" for call in c.mqtt.calls)
+
+
+async def test_h7124_fan_power_keeps_standard_mqtt_route(coordinator):
+    c = coordinator
+    device = purifier()
+    c._merge_device(device)
+    c._merge_device(app_purifier())
+    c.mqtt = FakeMqtt(c, confirm=False)
+    c.mqtt_update({"device": device.device_id, "state": {"onOff": 1}})
+    switch, = await display_switches(c)
+    await switch.async_turn_on()
+    fan = GoveeFan(c, device)
+    await fan.async_turn_off()
+    assert [data for _, cmd, data, _ in c.mqtt.calls if cmd == "turn"] == [{"val": 0}]
+    c.mqtt_update({"device": device.device_id, "state": {"onOff": 0}})
+    assert not fan.is_on and switch.is_on
+    assert (ON_OFF, "powerSwitch") not in device.assumed_keys
+    assert (TOGGLE, "displayToggle") in device.assumed_keys
+
+
+async def test_h7124_published_availability_waits_for_new_session_report(coordinator):
+    c = coordinator
+    device = app_purifier()
+    c._merge_device(device)
+    c.mqtt = FakeMqtt(c, confirm=False)
+    switch, = await display_switches(c)
+    switch.hass = c.hass
+    switch.entity_id = "switch.purifier_display"
+    switch._no_platform_reported = True
+    remove = c.async_add_listener(switch.async_write_ha_state)
+    power = {"device": device.device_id, "state": {"onOff": 1}}
+    try:
+        c.mqtt_update(power)
+        await switch.async_turn_on()
+        assert c.hass.states.get(switch.entity_id).state == "on"
+        c.mqtt.connected = False
+        c.mqtt_connection_changed(False)
+        assert c.hass.states.get(switch.entity_id).state == "unavailable"
+        c.mqtt.connected = True
+        c.mqtt_connection_changed(True)
+        assert c.hass.states.get(switch.entity_id).state == "unavailable"
+        c.mqtt_update(power)
+        state = c.hass.states.get(switch.entity_id)
+        assert state.state == "on" and state.attributes["state_assumed"]
+    finally:
+        remove()

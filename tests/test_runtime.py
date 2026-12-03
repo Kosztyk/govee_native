@@ -543,3 +543,44 @@ async def test_bluetooth_options_reject_eight_byte_cloud_id(coordinator):
     with patch.object(GoveeNativeOptionsFlow, "config_entry", property(lambda self: entry)):
         result = await flow.async_step_bluetooth({"device_id": d.device_id, "address": d.device_id})
     assert result["errors"]["base"] == "invalid_bluetooth_address"
+
+
+@pytest.mark.parametrize("phase", ["stopping", "final_write"])
+async def test_private_poll_skips_home_assistant_shutdown(coordinator, phase):
+    """A scheduled refresh can run after HA closes its shared HTTP session."""
+    import aiohttp
+    from homeassistant.core import CoreState
+    from custom_components.govee_native.app_api import GoveeAppAPI
+
+    c = coordinator
+    async with aiohttp.ClientSession() as session:
+        c.app = GoveeAppAPI(session, "test@example.invalid", "test-only")
+    previous = c.hass.state
+    c.hass.set_state(CoreState[phase])
+    try:
+        await c.async_refresh_private()
+        assert c._last_app_refresh is None
+        assert not c.app_unavailable
+    finally:
+        c.hass.set_state(previous)
+
+
+async def test_private_poll_session_closes_before_fallback(coordinator):
+    """A closing session between the two inventory routes is a transport failure."""
+    import aiohttp
+    from custom_components.govee_native.app_api import GoveeAppAPI
+
+    c = coordinator
+    async with aiohttp.ClientSession() as session:
+        c.app = GoveeAppAPI(session, "test@example.invalid", "test-only")
+        original = c.app.request
+
+        async def close_after_first_response(method, route, **kwargs):
+            if not session.closed:
+                await session.close()
+                return {"data": {}}
+            return await original(method, route, **kwargs)
+
+        with patch.object(c.app, "request", side_effect=close_after_first_response):
+            await c.async_refresh_private()
+        assert c.app_unavailable

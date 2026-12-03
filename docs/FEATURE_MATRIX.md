@@ -8,6 +8,7 @@ It does not mean every feature was physically exercised on every H6199.
 | Consistent slider controls | Added in 0.4.1 for lights, switches, fans and humidifiers | Missing state starts visually off with `state_assumed: true`; confirmation diagnostics remain independent |
 | Account login and email verification | Existing implementation retained | App compatibility profile retained; not rewritten as a 7.7.11 clone |
 | Device inventory and metadata | Improved | Exact BLE address and firmware/hardware metadata retained; local metadata cache added |
+| H7124 purifier Display | Controls the panel LEDs independently of fan power using private MQTT | The slider remembers the last requested value. Power reports establish contact but cannot confirm the LED setting. |
 | Power, global brightness, RGB | Implemented via advertised transports | MQTT routing requires live-session feedback; confirmation is nonblocking. Direct BLE is model-gated to H6199/H1270 |
 | White color temperature | LAN/native MQTT/OpenAPI | No direct BLE Kelvin lookup implementation |
 | LAN control | Discovery/status/control implemented | Requires real supported firmware and fresh responses; no promise that this H6199 supports LAN |

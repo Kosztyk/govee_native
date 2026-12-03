@@ -7,12 +7,23 @@
 Control Govee devices from Home Assistant using a Govee Home account, the
 Developer API, and supported local connections.
 
-**Version:** [0.5.4](https://github.com/Kosztyk/govee_native/releases/tag/v0.5.4) · **Home Assistant:** 2026.11.0 or newer ·
+**Version:** [0.5.5](https://github.com/Kosztyk/govee_native/releases/tag/v0.5.5) · **Home Assistant:** 2026.11.0 or newer ·
 **Integration domain:** `govee_native`
 
 This is a community custom integration. It discovers the capabilities available
 for your devices and creates the matching Home Assistant controls and sensors.
 You can use those entities in dashboards, scenes, scripts and automations.
+
+## New in 0.5.5
+
+H7124 owners can turn the panel LEDs on or off with **Display** while leaving
+the fan running. The switch remembers the last setting requested in Home
+Assistant. Changes made in Govee Home or on the purifier may leave it out of
+sync. See [Display setup and availability](docs/TROUBLESHOOTING.md#h7124-display-is-missing-or-unavailable).
+
+This release also fixes a background refresh error during Home Assistant
+shutdown. [Update the integration](docs/INSTALLATION.md#update-an-existing-govee-native-installation)
+and restart Home Assistant. Keep your existing integration entry.
 
 ## What it does
 
@@ -23,6 +34,7 @@ You can use those entities in dashboards, scenes, scripts and automations.
 | Optional Developer API | Additional advertised devices, capabilities, scene catalogs and cloud fallback. |
 | Supported LAN devices | Local discovery, control and status without sending each command through the cloud. |
 | H6199 backlights | Direct Bluetooth, Color/Video/Music modes, video settings, music sensitivity, Gradient and DreamView/video toggles. |
+| H7124 air purifiers | Display controls the panel LEDs over private MQTT. Developer API control is available only when Govee advertises it. |
 | RGBIC segments | Automatic capability-based segment lights, grouped controls, saved colours, and per-device display options. H6199 keeps its 15 region identities. |
 | Other device families | Switches, fans, humidifiers, heaters, sensors and events when their advertised capabilities support them. |
 | Responsive controls | Immediate command-derived UI feedback, background confirmation, and replacement of obsolete queued slider values. |
@@ -125,9 +137,11 @@ All options, firmware profiles and connection priorities are explained in
 
 ## How it was tested
 
-Version 0.5.4 passed **300 tests** on Home Assistant **2026.11.0** and Python
-**3.14.10**. The tests cover H60A1 color feedback and segment dimming, H5106
-temperature display, scene rediscovery, device settings and transport handling.
+Version 0.5.5 passed **316 tests** on both Home Assistant **2026.11.0** and
+**2026.12.0** with Python **3.14.10**. The tests cover H7124 Display, shutdown,
+H60A1 color feedback and segment dimming, H5106 temperature display, scene
+rediscovery, device settings and transport handling. The [PR #4 contributor](https://github.com/Kosztyk/govee_native/pull/4)
+verified the Display commands on two H7124 purifiers running firmware 1.00.30.
 The H60A1 tests simulate the device connections. Owners can compare MQTT and
 Developer API color commands on the same lamp. [H60A1 comparison instructions](docs/TROUBLESHOOTING.md#h60a1-ceiling-light-colors)
 

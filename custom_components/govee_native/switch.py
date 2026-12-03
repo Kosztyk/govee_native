@@ -22,6 +22,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_e
                     continue
                 if d.sku.upper() == "H1252" and instance in ("mainLightToggle", "backgroundLightToggle"):
                     continue
+                if d.sku.upper() == "H7124" and instance == "displayToggle":
+                    # A cached topic can outlive the configured Govee Home account.
+                    display = GoveeDisplaySwitch(coordinator, d, kind, instance)
+                    if coordinator.app is not None or coordinator.mqtt is not None or display.has_cloud_route:
+                        entities.append(display)
+                    continue
                 entities.append(GoveeSwitch(coordinator, d, kind, instance))
     async_add_entities(entities)
 
@@ -38,3 +44,22 @@ class GoveeSwitch(GoveeToggleEntity, SwitchEntity):
 
     async def async_turn_off(self, **kwargs):
         await self.async_write(self.kind, self.instance, 0)
+
+
+class GoveeDisplaySwitch(GoveeSwitch):
+    """H7124 panel LEDs can have a different command route from fan power."""
+
+    def __init__(self, coordinator, device, kind, instance):
+        super().__init__(coordinator, device, kind, instance)
+        self._attr_name = "Display"
+
+    @property
+    def has_cloud_route(self) -> bool:
+        return (self.coordinator.api is not None and self.device.cloud_source
+                and self._toggle_key in self.device.cloud_capabilities)
+
+    @property
+    def available(self) -> bool:
+        if self.coordinator.mqtt_healthy(self.device):
+            return True
+        return self.has_cloud_route and super().available

@@ -16,6 +16,15 @@ for the adapted code, source version, copyrights and full MIT license.
 - [Govee LAN guide](https://app-h5.govee.com/user-manual/wlan-guide).
 - [Home Assistant Bluetooth documentation](https://developers.home-assistant.io/docs/bluetooth/).
 
+## H7124 panel LEDs
+
+The private MQTT command uses the existing `ptReal` path. Its payload contains
+a checksummed frame beginning with `33 16 01` for on or `33 16 00` for off.
+Fan power continues to use the normal power command. A valid power report
+establishes MQTT contact but cannot confirm the panel LED setting. Command
+echoes are ignored. See the [original hardware report](https://github.com/Kosztyk/govee_native/pull/4)
+and the corresponding [Homebridge Govee implementation](https://github.com/homebridge-plugins/homebridge-govee/blob/latest/lib/device/purifier-H7123.js).
+
 ## App analysis limits
 
 Earlier accessible app modules and independent protocol implementations informed

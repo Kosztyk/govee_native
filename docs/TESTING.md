@@ -1,20 +1,26 @@
 # Testing and validation
 
-## Recorded environment
+## Release 0.5.5
 
-- CPython 3.14.10 on Linux.
-- Home Assistant 2026.11.0, using its real entity, coordinator, config-entry and selector classes.
-- aiomqtt 2.5.1 and the pinned Bluetooth/testing dependencies in
-  [`requirements-test.txt`](../requirements-test.txt).
+The full suite ran on Linux with CPython 3.14.10, aiomqtt 2.5.1 and Home
+Assistant's entity, coordinator, config entry and selector classes.
 
-The 0.5.3 suite passed **189 tests**. Five warnings came from Home Assistant
-HTTP and backoff dependencies. Runtime `F` and `E9` lint checks and Python
-compilation passed.
+| Home Assistant Core | Passed | Failed |
+|---|---:|---:|
+| 2026.11.0 | 316 | 0 |
+| 2026.12.0 | 316 | 0 |
+
+Both runs reported five dependency deprecation warnings. Runtime lint and
+compilation passed. The [PR #4 contributor](https://github.com/Kosztyk/govee_native/pull/4)
+tested the original Display commands on two H7124 units with firmware 1.00.30.
+Tests for discovery, reconnects and shutdown simulate the relevant conditions.
 
 ## What the tests cover
 
 | Area | Checks |
 |---|---|
+| H7124 Display | Exact on/off packets, independent fan power, app-only reports, Developer API discovery, cached topics, restored settings and Home Assistant availability across MQTT reconnects. |
+| Shutdown | Skip app polling during shutdown and final writes. Handle the shared HTTP session closing before the fallback inventory request. |
 | Account/API parsing | Device normalization, authentication errors, capability validation and scene/shortcut parsing. |
 | MQTT | Account reply routing, command/query envelopes, genuine status decoding, echo rejection, pacing and concurrent write ordering. |
 | Confirmation | Nonblocking send, matching-field feedback, superseded retries, silence cooldown, bounded reconnect, query quarantine and no false confirmation from broker acceptance. |
@@ -34,7 +40,7 @@ compilation passed.
 
 ## Run the suite
 
-From the repository root, create a separate Python 3.14 environment:
+From the repository root, create a Python 3.14 environment for the minimum supported Core version.
 
 ```bash
 python3.14 -m venv .venv
@@ -43,7 +49,18 @@ python -m pip install -r requirements-test.txt
 python -m pytest -q
 ```
 
-Optional static checks:
+To repeat the second run, create another environment and use a copy of
+`requirements-test.txt` with these four pins replaced. Keep the remaining
+versions unchanged and run the same pytest command.
+
+| Package | Core 2026.12 test environment |
+|---|---|
+| homeassistant | 2026.12.0 |
+| dbus-fast | 5.2.0 |
+| habluetooth | 7.2.1 |
+| aiohasupervisor | 0.11.0 |
+
+### Static checks
 
 ```bash
 python -m pip install ruff
@@ -83,6 +100,9 @@ ordinary save-path check does not certify every browser interaction or input.
    in between. Verify that the light plays it both times. The reporter verified
    their original patch on Curtain Lights. The release regression tests simulate
    the Govee responses. [Issue #1](https://github.com/Kosztyk/govee_native/issues/1)
+8. On an H7124, leave fan power unchanged and toggle **Display** both ways.
+   Check the panel LEDs directly. After an MQTT reconnect, an MQTT-only
+   switch should become available once a fresh purifier report arrives.
 
 ## H60A1 color regression results
 

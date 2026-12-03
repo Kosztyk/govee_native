@@ -104,6 +104,9 @@ class GoveeAppAPI:
             raise ValueError("Unsupported method")
         if params and any(not isinstance(k, str) or isinstance(v, (dict, list)) for k, v in params.items()):
             raise ValueError("Only scalar query parameters are allowed")
+        # HA can close the shared session between the primary and fallback requests.
+        if self._http.closed:
+            raise AppAPIError("Govee private HTTP session is closed")
         try:
             async with self._http.request(
                 method, APP_HOST + path, headers=self._headers(auth),

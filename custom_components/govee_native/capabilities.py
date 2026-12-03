@@ -83,8 +83,11 @@ def add_model_capabilities(device) -> None:
         # Extend only the native addressability, never the cloud schema.
         device.local_settings["masked_ring"] = True
     if sku == "H7124":
-        # Panel/display LEDs: not in the OpenAPI schema, but the Govee Home app's Display switch.
-        toggle("displayToggle")
+        if device.app_data.get("topic"):
+            toggle("displayToggle")
+        elif (TOGGLE, "displayToggle") not in device.cloud_capabilities:
+            # Older inventories could cache a native switch without an app topic.
+            device.capabilities.pop((TOGGLE, "displayToggle"), None)
     if sku == "H7073" and device.app_data.get("topic"):
         device.capabilities.setdefault((COLOR, "colorRgb"), {"type": COLOR, "instance": "colorRgb",
             "parameters": {"dataType": "INTEGER", "range": {"min": 0, "max": 0xFFFFFF}}})

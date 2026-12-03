@@ -23,6 +23,30 @@ or closes with the old value. Include a screenshot of the options form and the
 relevant Home Assistant log entry. Do not delete/re-add the integration just to
 change options.
 
+## H7124 Display is missing or unavailable
+
+The **Display** switch controls the purifier's panel LEDs. Sign in with the
+Govee Home account that owns the purifier and enable private MQTT. A Developer
+API key alone can control Display only if Govee advertises that capability.
+
+After MQTT reconnects, the switch waits for a fresh report from the purifier.
+Check `mqtt_device_responsive` on the App connection sensor. A power report
+shows that the purifier is reachable. It does not tell Home Assistant whether
+the LEDs are on. The slider remembers the last requested setting, so a change
+in Govee Home or on the purifier can leave it out of sync.
+
+Upgrading keeps the switch's unique ID. Existing entity IDs and custom names
+can still contain `display_toggle` or “Display Toggle”.
+
+## Session is closed during restart
+
+If a traceback ends in `RuntimeError: Session is closed` during a Govee
+private inventory refresh while Home Assistant is stopping, update to 0.5.5
+or later. The integration skips new polls during shutdown and handles the
+shared HTTP session closing between requests. If the error occurs during
+normal operation, include its timestamp and the surrounding traceback in
+your report. Remove account details before sharing logs.
+
 ## A command was sent but the device did not change
 
 Look at the device's **App connection** sensor and the entity attributes.

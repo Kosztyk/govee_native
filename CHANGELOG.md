@@ -1,8 +1,12 @@
 # Changelog
 
-## Unreleased
+## 0.5.5
 
-- Add a Display switch for the H7124 air purifier, matching the Govee Home app's Display setting. It turns the panel LEDs on or off with the app's `ptReal` frame (`33 16 01` / `33 16 00`), sent over the existing MQTT passthrough path.
+- Control the H7124 air purifier's panel LEDs independently of fan power with the new **Display** switch. Thanks to [@Sharpienero](https://github.com/Sharpienero) for [PR #4](https://github.com/Kosztyk/govee_native/pull/4) and testing both commands on two purifiers.
+- Show Display only when a control route is configured. A Developer API key alone works only if Govee advertises the capability. With private MQTT, a valid power report makes Display available even on an app-only installation.
+- After MQTT reconnects, wait for fresh device feedback before making MQTT-only controls available. Display remembers the last requested setting across restarts. Changes made in Govee Home or on the purifier can leave it out of sync. [Display troubleshooting](docs/TROUBLESHOOTING.md#h7124-display-is-missing-or-unavailable)
+- Stop private app polling during Home Assistant shutdown and handle the shared HTTP session closing between requests. This prevents an unhandled `RuntimeError: Session is closed` during restart.
+- All 316 regression tests passed on Home Assistant 2026.11.0 and 2026.12.0. Existing entries and entity unique IDs are preserved.
 
 ## 0.5.4
 

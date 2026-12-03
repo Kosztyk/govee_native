@@ -49,8 +49,13 @@ the existing account and entity unique IDs are preserved.
 - **Manual:** save a backup of the current integration folder, replace it with
   the new `custom_components/govee_native` folder and restart Home Assistant.
 
-If DIY scenes stopped working after rediscovery in 0.5.2, upgrade to 0.5.3
-and try the same scene after restarting Home Assistant.
+If you installed a manual H7124 test build marked 0.5.4, install the full
+0.5.5 update and restart once. The switch now appears as **Display**. Existing
+entity IDs and custom names can keep the previous wording, so automations can
+continue to use the same IDs. See [H7124 troubleshooting](TROUBLESHOOTING.md#h7124-display-is-missing-or-unavailable).
+
+The update includes the DIY scene rediscovery fix from 0.5.3 and the H5106
+temperature and H60A1 color changes from 0.5.4.
 
 Avoid mixing manual file replacements with Marketplace-managed updates unless
 you intend the next Marketplace update to replace those files.

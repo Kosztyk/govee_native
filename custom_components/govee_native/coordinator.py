@@ -19,7 +19,7 @@ from .api import GoveeAPI, GoveeError, GoveeAuthError
 from .app_api import GoveeAppAPI, AppAPIError, AppAuthenticationError
 from .app_mqtt import GoveeAppMqtt, mqtt_control
 from .app_models import discover_app_device, mqtt_state_packet
-from .const import SCENE, DIY_COLOR
+from .const import SCENE, DIY_COLOR, ON_OFF
 from .models import Device, InvalidCapabilityValue
 from .h60a1 import COLOR_KEYS, OPENAPI_COLOR_DEVICES
 from .one_click import OneClickShortcut, parse_one_click_shortcuts
@@ -150,6 +150,10 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, Device]]):
     def mark_mqtt_unresponsive(self, device):
         self._mqtt_retry_after[device.device_id] = monotonic() + 120
 
+    def _mark_mqtt_seen(self, device: Device) -> None:
+        self._mqtt_seen[device.device_id] = monotonic()
+        self._mqtt_retry_after.pop(device.device_id, None)
+
     def has_pending(self, device):
         return any(key[0] == device.device_id for key in self.pending_commands)
 
@@ -170,7 +174,6 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, Device]]):
 
     def mqtt_connection_changed(self, connected: bool) -> None:
         """Keep HA entity availability and connection diagnostics current."""
-        self.async_set_updated_data(dict(self.devices))
         if not connected and self._last_status_sent:
             device_id, sent_at = self._last_status_sent
             device = self.devices.get(device_id)
@@ -188,6 +191,8 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, Device]]):
             task = self.hass.async_create_task(self.async_query_status(), "Govee MQTT initial status")
             self._background.add(task)
             task.add_done_callback(self._background.discard)
+        # Listeners must see the new session's health, never the previous replies.
+        self.async_set_updated_data(dict(self.devices))
 
     async def async_query_status(self, *, force: bool = False, device=None) -> None:
         if not self.mqtt or not self.mqtt.connected or self._closed:
@@ -326,7 +331,7 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, Device]]):
         return True
 
     async def async_refresh_private(self):
-        if not self.app or self._closed or self._app_lock.locked():
+        if not self.app or self._closed or self.hass.is_stopping or self._app_lock.locked():
             return
         async with self._app_lock:
             if self._last_app_refresh is not None and monotonic() - self._last_app_refresh < self._poll_base:
@@ -436,10 +441,16 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, Device]]):
         states.update(extra_report(dev, packet))
         # Only ever accept state updates for capabilities advertised by this
         # device; status reports may carry other SKUs' fields.
-        states = {key: val for key, val in states.items() if dev.has(*key)}
-        if not states:
+        supported = {key: val for key, val in states.items() if dev.has(*key)}
+        if not supported:
+            # App-only H7124 discovery has no power capability. A decoded power
+            # report proves MQTT contact without confirming Display or adding power.
+            if (dev.sku.upper() == "H7124" and dev.app_data.get("topic")
+                    and (ON_OFF, "powerSwitch") in states):
+                self._mark_mqtt_seen(dev)
+                self.async_update_listeners()
             return
-        self._apply_report(dev, states, "mqtt")
+        self._apply_report(dev, supported, "mqtt")
 
     def _apply_report(self, dev: Device, states: dict, source: str) -> None:
         previous_contact = dev.ceiling_color.last_color_contact if dev.ceiling_color else None
@@ -448,8 +459,7 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, Device]]):
         if not states and not color_contact:
             return
         if source == "mqtt":
-            self._mqtt_seen[dev.device_id] = monotonic()
-            self._mqtt_retry_after.pop(dev.device_id, None)
+            self._mark_mqtt_seen(dev)
         self.confirmed_device_updates += 1
         self.last_confirmed_device_update = self.hass.loop.time()
         # Clear a pending write only when the device actually reports the
@@ -529,7 +539,7 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, Device]]):
             if not use_cloud_color and self.mqtt_healthy(device):
                 outlet = native_outlet_value(device, instance, value)
                 cmd = ("turn", {"val": outlet}, 0) if outlet is not None else mqtt_control(kind, instance, value, device.sku)
-                passthrough = frames is not None and (cmd is None or device.sku.upper() in {"H1232", "H1252", "H7124"})
+                passthrough = frames is not None and (cmd is None or device.sku.upper() in {"H1232", "H1252"})
                 if passthrough:
                     cmd = ("ptReal", {"command": [base64.b64encode(f).decode() for f in frames],
                                       "device": device.device_id, "sku": device.sku}, 0)
